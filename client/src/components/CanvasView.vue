@@ -9,7 +9,7 @@ import ContextMenu from './ContextMenu.vue';
 const DRAWER_WIDTH = 360;
 
 const store = useWorkspace();
-const { items, highlightIds, selection, focusRequest, tool, activeCanvasId, ready } = storeToRefs(store);
+const { items, highlightIds, drawerItemId, focusRequest, activeCanvasId, ready } = storeToRefs(store);
 const host = ref<HTMLDivElement>();
 const menu = ref<InstanceType<typeof ContextMenu>>();
 let engine: CanvasEngine | null = null;
@@ -26,20 +26,12 @@ function onKeyDown(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
 
-  if (e.code === 'Space') {
-    e.preventDefault();
-    engine.setSpace(true);
-  } else if (e.key === 'Delete') {
-    e.preventDefault();
-    store.removeSelected();
-  } else if (e.key === 'Escape') {
-    store.clearSelection();
+  if (e.key === 'Escape') {
+    if (store.previewAssetId) store.previewAssetId = null;
+    else store.closeDrawer();
   } else if (e.shiftKey && e.code === 'Digit1') {
     e.preventDefault();
     engine.fit('all');
-  } else if (e.shiftKey && e.code === 'Digit2') {
-    e.preventDefault();
-    if (selection.value.length) engine.fit(selection.value);
   } else if (ctrl && (e.code === 'Digit0' || e.code === 'Numpad0')) {
     e.preventDefault();
     engine.resetZoom();
@@ -49,28 +41,7 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (ctrl && key === 'y') {
     e.preventDefault();
     store.redo();
-  } else if (ctrl && key === 'a') {
-    e.preventDefault();
-    store.selectAll();
-  } else if (ctrl && key === 'd') {
-    e.preventDefault();
-    store.duplicateSelected();
-  } else if (ctrl && key === 'g') {
-    e.preventDefault();
-    e.shiftKey ? store.ungroupSelected() : store.groupSelected();
-  } else if (!ctrl && key === 'v') {
-    tool.value = 'select';
-  } else if (!ctrl && key === 'h') {
-    tool.value = 'hand';
-  } else if (e.key === ']') {
-    store.reorder('front');
-  } else if (e.key === '[') {
-    store.reorder('back');
   }
-}
-
-function onKeyUp(e: KeyboardEvent) {
-  if (e.code === 'Space') engine?.setSpace(false);
 }
 
 /** Ctrl+V 粘贴截图或复制的图片 */
@@ -95,20 +66,15 @@ function loadCurrent() {
   if (!engine) return;
   engine.applyViewport(store.viewport);
   engine.sync(items.value, highlightIds.value);
-  engine.setSelection(selection.value);
 }
 
 onMounted(() => {
   engine = new CanvasEngine(host.value!, {
-    select: (ids, additive) => store.select(ids, additive),
-    clearSelection: () => store.clearSelection(),
+    openDetail: (itemId) => store.openDrawer(itemId),
+    closeDetail: () => store.closeDrawer(),
     geometry: (list) => store.updateGeometry(list),
     viewport: (v) => store.setViewport(v),
-    contextMenu: (id, x, y) => {
-      if (id && !selection.value.includes(id)) store.select([id]);
-      menu.value?.open(id, x, y);
-    },
-    preview: (assetId) => (store.previewAssetId = assetId),
+    contextMenu: (id, x, y) => menu.value?.open(id, x, y),
   });
   engineRef.value = engine;
 
@@ -121,15 +87,12 @@ onMounted(() => {
   observer.observe(host.value!);
 
   window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', () => engine?.setSpace(false));
   window.addEventListener('paste', onPaste);
   if (ready.value) loadCurrent();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown);
-  window.removeEventListener('keyup', onKeyUp);
   window.removeEventListener('paste', onPaste);
   observer?.disconnect();
   engine?.destroy();
@@ -139,13 +102,11 @@ onBeforeUnmount(() => {
 // 切换画布或首次加载完成：恢复视口与图片
 watch([ready, activeCanvasId], () => ready.value && loadCurrent());
 watch([items, highlightIds], () => engine?.sync(items.value, highlightIds.value));
-watch(tool, (t) => engine?.setTool(t));
 
-watch(selection, (ids) => {
+watch(drawerItemId, (id) => {
   if (!engine) return;
-  engine.rightInset = ids.length === 1 ? DRAWER_WIDTH + 16 : 0;
-  engine.setSelection(ids);
-  if (ids.length === 1) engine.reveal(ids[0]);
+  engine.rightInset = id ? DRAWER_WIDTH + 16 : 0;
+  if (id) engine.reveal(id);
 });
 
 // 聚焦：单张图片只居中保持缩放，多张则适应视口

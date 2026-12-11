@@ -42,4 +42,3 @@ export interface CanvasInfo {
 }
 
 export type ArrangeMode = 'compact' | 'grid' | 'equalHeight';
-export type ToolMode = 'select' | 'hand';

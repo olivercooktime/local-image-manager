@@ -7,7 +7,7 @@ import { engineRef } from '../canvas/instance';
 const store = useWorkspace();
 const dropdown = ref();
 const position = ref({ x: 0, y: 0 });
-const onImage = ref(false);
+const targetItemId = ref<string | null>(null);
 
 // Element Plus 官方的右键菜单做法：用虚拟元素作为触发点
 const triggerRef = ref({
@@ -17,14 +17,15 @@ const triggerRef = ref({
 /** 在指定屏幕位置打开菜单；imageId 为空表示点击了画布空白处 */
 function open(imageId: string | null, x: number, y: number) {
   position.value = { x, y };
-  onImage.value = !!imageId;
+  targetItemId.value = imageId;
   dropdown.value?.handleClose();
   requestAnimationFrame(() => dropdown.value?.handleOpen());
 }
 defineExpose({ open });
 
 async function deleteOriginal() {
-  const asset = store.drawerAsset ?? store.assets.get(store.selectedItems[0]?.assetId ?? '');
+  const item = targetItemId.value ? store.items.get(targetItemId.value) : null;
+  const asset = item ? store.assets.get(item.assetId) : null;
   if (!asset) return;
   try {
     await ElMessageBox.confirm(
@@ -44,24 +45,45 @@ async function deleteOriginal() {
 }
 
 function handle(cmd: string) {
-  const first = store.selectedItems[0];
+  const id = targetItemId.value;
+  const item = id ? store.items.get(id) : null;
   switch (cmd) {
-    case 'preview':
-      if (first) store.previewAssetId = first.assetId;
+    case 'detail':
+      if (id) store.openDrawer(id);
       break;
-    case 'duplicate': store.duplicateSelected(); break;
-    case 'front': store.reorder('front'); break;
-    case 'back': store.reorder('back'); break;
-    case 'reset': store.resetItemScale(store.selection); break;
-    case 'group': store.groupSelected(); break;
-    case 'ungroup': store.ungroupSelected(); break;
-    case 'remove': store.removeSelected(); break;
-    case 'deleteOriginal': deleteOriginal(); break;
-    case 'compact': store.arrangeItems('compact', false); break;
-    case 'grid': store.arrangeItems('grid', false); break;
-    case 'equalHeight': store.arrangeItems('equalHeight', false); break;
-    case 'fitAll': engineRef.value?.fit('all'); break;
-    case 'selectAll': store.selectAll(); break;
+    case 'preview':
+      if (item) store.previewAssetId = item.assetId;
+      break;
+    case 'duplicate':
+      if (id) store.duplicateItem(id);
+      break;
+    case 'front':
+      if (id) store.reorderItem(id, 'front');
+      break;
+    case 'back':
+      if (id) store.reorderItem(id, 'back');
+      break;
+    case 'reset':
+      if (id) store.resetItemScale([id]);
+      break;
+    case 'remove':
+      if (id) store.removeItem(id);
+      break;
+    case 'deleteOriginal':
+      deleteOriginal();
+      break;
+    case 'compact':
+      store.arrangeItems('compact');
+      break;
+    case 'grid':
+      store.arrangeItems('grid');
+      break;
+    case 'equalHeight':
+      store.arrangeItems('equalHeight');
+      break;
+    case 'fitAll':
+      engineRef.value?.fit('all');
+      break;
   }
 }
 </script>
@@ -79,16 +101,15 @@ function handle(cmd: string) {
   >
     <span />
     <template #dropdown>
-      <el-dropdown-menu v-if="onImage">
-        <el-dropdown-item command="preview" :disabled="store.selection.length !== 1">查看原图</el-dropdown-item>
-        <el-dropdown-item command="duplicate">复制</el-dropdown-item>
+      <el-dropdown-menu v-if="targetItemId">
+        <el-dropdown-item command="detail">查看详情</el-dropdown-item>
+        <el-dropdown-item command="preview">查看原图</el-dropdown-item>
+        <el-dropdown-item command="duplicate" divided>复制</el-dropdown-item>
         <el-dropdown-item command="front" divided>置顶</el-dropdown-item>
         <el-dropdown-item command="back">置底</el-dropdown-item>
         <el-dropdown-item command="reset">恢复原始比例</el-dropdown-item>
-        <el-dropdown-item command="group" divided :disabled="store.selection.length < 2">组合</el-dropdown-item>
-        <el-dropdown-item command="ungroup">取消组合</el-dropdown-item>
         <el-dropdown-item command="remove" divided>从画布移除</el-dropdown-item>
-        <el-dropdown-item command="deleteOriginal" :disabled="store.selection.length !== 1">
+        <el-dropdown-item command="deleteOriginal">
           <span style="color: var(--el-color-danger)">删除原始文件…</span>
         </el-dropdown-item>
       </el-dropdown-menu>
@@ -97,7 +118,6 @@ function handle(cmd: string) {
         <el-dropdown-item command="grid">网格排列</el-dropdown-item>
         <el-dropdown-item command="equalHeight">等高排列</el-dropdown-item>
         <el-dropdown-item command="fitAll" divided>适应全部图片</el-dropdown-item>
-        <el-dropdown-item command="selectAll">全选</el-dropdown-item>
       </el-dropdown-menu>
     </template>
   </el-dropdown>

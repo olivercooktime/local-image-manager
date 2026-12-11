@@ -1,36 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Hand, LayoutGrid, Maximize, MousePointer2, Redo2, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next';
+import { LayoutGrid, Maximize, Redo2, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import { useWorkspace } from '../stores/workspace';
 import { engineRef } from '../canvas/instance';
 import type { ArrangeMode } from '../types';
 
 const store = useWorkspace();
 const percent = computed(() => `${Math.round(store.viewport.scale * 100)}%`);
-const scopeText = computed(() => (store.selection.length ? `（选中的 ${store.selection.length} 张）` : '（全部图片）'));
 
 function arrange(mode: string) {
-  store.arrangeItems(mode as ArrangeMode, true);
+  store.arrangeItems(mode as ArrangeMode);
 }
 </script>
 
 <template>
   <div class="bottombar float-panel">
-    <button class="icon-btn" :class="{ active: store.tool === 'select' }" title="选择工具 (V)" @click="store.tool = 'select'">
-      <MousePointer2 :size="16" />
-    </button>
-    <button class="icon-btn" :class="{ active: store.tool === 'hand' }" title="抓手工具 (H)" @click="store.tool = 'hand'">
-      <Hand :size="16" />
-    </button>
-    <span class="sep" />
-
     <el-dropdown trigger="click" @command="arrange">
       <button class="icon-btn" title="自动排列"><LayoutGrid :size="16" />排列</button>
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item command="compact">紧凑排列 {{ scopeText }}</el-dropdown-item>
-          <el-dropdown-item command="grid">网格排列 {{ scopeText }}</el-dropdown-item>
-          <el-dropdown-item command="equalHeight">等高排列 {{ scopeText }}</el-dropdown-item>
+          <el-dropdown-item command="compact">紧凑排列</el-dropdown-item>
+          <el-dropdown-item command="grid">网格排列</el-dropdown-item>
+          <el-dropdown-item command="equalHeight">等高排列</el-dropdown-item>
         </el-dropdown-menu>
       </template>
     </el-dropdown>

@@ -7,7 +7,7 @@ const store = useWorkspace();
 
 const visible = computed({
   get: () => !!store.drawerAsset,
-  set: (v) => !v && store.clearSelection(),
+  set: (v) => !v && store.closeDrawer(),
 });
 
 const asset = computed(() => store.drawerAsset);
@@ -41,10 +41,13 @@ const scalePercent = computed(() =>
     <template v-if="asset && item">
       <div class="head">
         <b>图片详情</b>
-        <el-button text size="small" @click="visible = false">关闭</el-button>
+        <div>
+          <el-button text type="primary" size="small" @click="store.previewAssetId = asset.id">查看原图</el-button>
+          <el-button text size="small" @click="visible = false">关闭</el-button>
+        </div>
       </div>
 
-      <div class="preview"><img :src="api.thumbUrl(asset.id, 320)" @dblclick="store.previewAssetId = asset.id" /></div>
+      <div class="preview"><img :src="api.thumbUrl(asset.id, 320)" title="点击查看原图" style="cursor: zoom-in" @click="store.previewAssetId = asset.id" /></div>
 
       <section>
         <h4>基础信息</h4>

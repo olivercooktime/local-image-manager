@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref, shallowRef, triggerRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { api } from '../api';
 import { arrange, boundsOf, findFreeOrigin } from '../layout';
 import type {
@@ -8,7 +8,6 @@ import type {
   CanvasInfo,
   CanvasViewport,
   ImageAsset,
-  ToolMode,
 } from '../types';
 
 /** 一次可撤销的变更：id -> 变更前/后的状态（null 表示不存在） */
@@ -27,10 +26,9 @@ export const useWorkspace = defineStore('workspace', () => {
   const activeCanvasId = ref('');
   const assets = shallowRef(new Map<string, ImageAsset>());
   const items = shallowRef(new Map<string, CanvasImage>());
-  const selection = ref<string[]>([]);
+  const drawerItemId = ref<string | null>(null);
   const viewport = ref<CanvasViewport>({ x: 0, y: 0, scale: 1 });
   const stageSize = ref({ width: 1280, height: 720 });
-  const tool = ref<ToolMode>('select');
   const query = ref('');
   const previewAssetId = ref<string | null>(null);
   const busy = ref('');
@@ -47,15 +45,8 @@ export const useWorkspace = defineStore('workspace', () => {
   const activeCanvas = computed(() => canvases.value.find((c) => c.id === activeCanvasId.value));
   const itemCount = computed(() => items.value.size);
 
-  const selectedItems = computed(() =>
-    selection.value.map((id) => items.value.get(id)).filter((i): i is CanvasImage => !!i)
-  );
-  const drawerAsset = computed(() => {
-    if (selection.value.length !== 1) return null;
-    const item = items.value.get(selection.value[0]);
-    return item ? (assets.value.get(item.assetId) ?? null) : null;
-  });
-  const drawerItem = computed(() => (selection.value.length === 1 ? (items.value.get(selection.value[0]) ?? null) : null));
+  const drawerItem = computed(() => (drawerItemId.value ? (items.value.get(drawerItemId.value) ?? null) : null));
+  const drawerAsset = computed(() => (drawerItem.value ? (assets.value.get(drawerItem.value.assetId) ?? null) : null));
 
   // ---------- 搜索 ----------
   const searching = computed(() => query.value.trim().length > 0);
@@ -119,20 +110,21 @@ export const useWorkspace = defineStore('workspace', () => {
 
   // ---------- 变更与历史 ----------
   function applyChanges(changes: Change[], direction: 'redo' | 'undo') {
+    const next = new Map(items.value);
     for (const c of changes) {
       const state = direction === 'redo' ? c.after : c.before;
       if (state) {
-        items.value.set(state.id, state);
+        next.set(state.id, state);
         pendingUpsert.set(state.id, state);
         pendingDelete.delete(state.id);
       } else {
-        items.value.delete(c.id);
+        next.delete(c.id);
         pendingUpsert.delete(c.id);
         pendingDelete.add(c.id);
       }
     }
-    selection.value = selection.value.filter((id) => items.value.has(id));
-    triggerRef(items);
+    items.value = next;
+    if (drawerItemId.value && !next.has(drawerItemId.value)) drawerItemId.value = null;
     scheduleSave();
   }
 
@@ -182,7 +174,7 @@ export const useWorkspace = defineStore('workspace', () => {
     const canvas = canvases.value.find((c) => c.id === id)!;
     const list = await api.listItems(id);
     items.value = new Map(list.map((i) => [i.id, i]));
-    selection.value = [];
+    drawerItemId.value = null;
     clearHistory();
     activeCanvasId.value = id;
     viewport.value = { ...canvas.viewport };
@@ -221,38 +213,13 @@ export const useWorkspace = defineStore('workspace', () => {
     return missing;
   }
 
-  // ---------- 选择 ----------
-  /** 选中时自动扩展到同组图片 */
-  function expandGroups(ids: string[]) {
-    const groups = new Set<string>();
-    for (const id of ids) {
-      const g = items.value.get(id)?.groupId;
-      if (g) groups.add(g);
-    }
-    if (!groups.size) return ids;
-    const out = new Set(ids);
-    for (const it of items.value.values()) if (it.groupId && groups.has(it.groupId)) out.add(it.id);
-    return [...out];
+  // ---------- 详情抽屉 ----------
+  function openDrawer(itemId: string) {
+    if (items.value.has(itemId)) drawerItemId.value = itemId;
   }
 
-  function select(ids: string[], additive = false) {
-    const expanded = expandGroups(ids);
-    if (!additive) {
-      selection.value = expanded;
-      return;
-    }
-    const current = new Set(selection.value);
-    const allIn = expanded.every((id) => current.has(id));
-    for (const id of expanded) allIn ? current.delete(id) : current.add(id);
-    selection.value = [...current];
-  }
-
-  function clearSelection() {
-    selection.value = [];
-  }
-
-  function selectAll() {
-    selection.value = [...items.value.keys()];
+  function closeDrawer() {
+    drawerItemId.value = null;
   }
 
   // ---------- 导入 ----------
@@ -286,7 +253,6 @@ export const useWorkspace = defineStore('workspace', () => {
     });
     commit(changes);
     const ids = changes.map((c) => c.id);
-    selection.value = list.length === 1 ? ids : [];
     focusRequest.value = { ids, nonce: Date.now() };
   }
 
@@ -300,8 +266,9 @@ export const useWorkspace = defineStore('workspace', () => {
       for (let i = 0; i < images.length; i += 20) {
         created.push(...(await api.upload(images.slice(i, i + 20), source)));
       }
-      created.forEach((a) => assets.value.set(a.id, a));
-      triggerRef(assets);
+      const nextAssets = new Map(assets.value);
+      created.forEach((a) => nextAssets.set(a.id, a));
+      assets.value = nextAssets;
       placeAssets(created, origin);
     } finally {
       busy.value = '';
@@ -312,8 +279,9 @@ export const useWorkspace = defineStore('workspace', () => {
     busy.value = '正在扫描目录…';
     try {
       const result = await api.scan(dirPath);
-      result.assets.forEach((a) => assets.value.set(a.id, a));
-      triggerRef(assets);
+      const nextAssets = new Map(assets.value);
+      result.assets.forEach((a) => nextAssets.set(a.id, a));
+      assets.value = nextAssets;
       // 只放置画布上还没有实例的图片，避免重复扫描产生重复对象
       const onCanvas = new Set([...items.value.values()].map((i) => i.assetId));
       placeAssets(result.assets.filter((a) => !onCanvas.has(a.id)));
@@ -334,33 +302,27 @@ export const useWorkspace = defineStore('workspace', () => {
     );
   }
 
-  function removeSelected() {
-    commit(selectedItems.value.map((i) => ({ id: i.id, before: i, after: null })));
-    selection.value = [];
+  function removeItem(id: string) {
+    const target = items.value.get(id);
+    if (!target) return;
+    commit([{ id: target.id, before: target, after: null }]);
+    if (drawerItemId.value === id) drawerItemId.value = null;
   }
 
-  function duplicateSelected() {
-    let z = Math.max(0, ...[...items.value.values()].map((i) => i.zIndex)) + 1;
-    const copies = selectedItems.value.map((i) => ({ ...i, id: uid(), x: i.x + 24, y: i.y + 24, zIndex: z++, groupId: null }));
-    commit(copies.map((c) => ({ id: c.id, before: null, after: c })));
-    selection.value = copies.map((c) => c.id);
+  function duplicateItem(id: string) {
+    const target = items.value.get(id);
+    if (!target) return;
+    const z = Math.max(0, ...[...items.value.values()].map((i) => i.zIndex)) + 1;
+    const copy: CanvasImage = { ...target, id: uid(), x: target.x + 24, y: target.y + 24, zIndex: z, groupId: null };
+    commit([{ id: copy.id, before: null, after: copy }]);
   }
 
-  function reorder(position: 'front' | 'back') {
-    const sel = [...selectedItems.value].sort((a, b) => a.zIndex - b.zIndex);
+  function reorderItem(id: string, position: 'front' | 'back') {
+    const target = items.value.get(id);
+    if (!target) return;
     const all = [...items.value.values()].map((i) => i.zIndex);
-    let z = position === 'front' ? Math.max(0, ...all) + 1 : Math.min(0, ...all) - sel.length;
-    commit(sel.map((i) => ({ id: i.id, before: i, after: { ...i, zIndex: z++ } })));
-  }
-
-  function groupSelected() {
-    if (selectedItems.value.length < 2) return;
-    const gid = uid();
-    commit(selectedItems.value.map((i) => ({ id: i.id, before: i, after: { ...i, groupId: gid } })));
-  }
-
-  function ungroupSelected() {
-    commit(selectedItems.value.filter((i) => i.groupId).map((i) => ({ id: i.id, before: i, after: { ...i, groupId: null } })));
+    const z = position === 'front' ? Math.max(0, ...all) + 1 : Math.min(0, ...all) - 1;
+    commit([{ id: target.id, before: target, after: { ...target, zIndex: z } }]);
   }
 
   /** 把图片恢复为原始尺寸比例（保持中心点不变） */
@@ -377,18 +339,16 @@ export const useWorkspace = defineStore('workspace', () => {
     );
   }
 
-  /** 自动排列：对选中图片或全部图片生效 */
-  function arrangeItems(mode: ArrangeMode, onlySelected: boolean) {
-    const targets = (onlySelected && selection.value.length ? selectedItems.value : [...items.value.values()]).slice();
+  /** 自动排列：对全部图片生效 */
+  function arrangeItems(mode: ArrangeMode) {
+    const targets = [...items.value.values()];
     if (!targets.length) return;
     // 按视觉阅读顺序排列，使结果与用户当前看到的先后一致
     targets.sort((a, b) => Math.round(a.y / 120) - Math.round(b.y / 120) || a.x - b.x);
     const placed = arrange(mode, targets.map((t) => ({ id: t.id, width: t.width, height: t.height })));
     const old = boundsOf(targets)!;
     const block = boundsOf(placed)!;
-    const targetIds = new Set(targets.map((t) => t.id));
-    const others = [...items.value.values()].filter((i) => !targetIds.has(i.id));
-    const origin = findFreeOrigin(old.x, old.y, block, others);
+    const origin = findFreeOrigin(old.x, old.y, block, []);
     commit(
       placed.map((p) => {
         const before = items.value.get(p.id)!;
@@ -404,8 +364,9 @@ export const useWorkspace = defineStore('workspace', () => {
   function updateAsset(id: string, patch: Partial<Pick<ImageAsset, 'title' | 'tags' | 'remark'>>) {
     const asset = assets.value.get(id);
     if (!asset) return;
-    assets.value.set(id, { ...asset, ...patch });
-    triggerRef(assets);
+    const nextAssets = new Map(assets.value);
+    nextAssets.set(id, { ...asset, ...patch });
+    assets.value = nextAssets;
     clearTimeout(metaTimers.get(id));
     metaTimers.set(
       id,
@@ -419,11 +380,13 @@ export const useWorkspace = defineStore('workspace', () => {
   /** 删除磁盘上的原始文件及其所有画布实例，不可撤销 */
   async function deleteOriginal(assetId: string) {
     await api.deleteAsset(assetId, true);
-    assets.value.delete(assetId);
-    triggerRef(assets);
-    for (const it of [...items.value.values()]) if (it.assetId === assetId) items.value.delete(it.id);
-    triggerRef(items);
-    selection.value = selection.value.filter((id) => items.value.has(id));
+    const nextAssets = new Map(assets.value);
+    nextAssets.delete(assetId);
+    assets.value = nextAssets;
+    const nextItems = new Map(items.value);
+    for (const it of nextItems.values()) if (it.assetId === assetId) nextItems.delete(it.id);
+    items.value = nextItems;
+    if (drawerItemId.value && !nextItems.has(drawerItemId.value)) drawerItemId.value = null;
     clearHistory();
   }
 
@@ -432,7 +395,6 @@ export const useWorkspace = defineStore('workspace', () => {
   }
 
   function focusItem(id: string) {
-    select([id]);
     focus([id]);
   }
 
@@ -443,12 +405,12 @@ export const useWorkspace = defineStore('workspace', () => {
   });
 
   return {
-    canvases, activeCanvasId, activeCanvas, assets, items, selection, viewport, stageSize, tool, query,
-    previewAssetId, busy, ready, focusRequest, canUndo, canRedo, itemCount, selectedItems, drawerAsset,
+    canvases, activeCanvasId, activeCanvas, assets, items, drawerItemId, viewport, stageSize, query,
+    previewAssetId, busy, ready, focusRequest, canUndo, canRedo, itemCount, drawerAsset,
     drawerItem, searching, highlightIds, searchResults,
     init, loadCanvas, createCanvas, renameCanvas, deleteCanvas, exportLayout, importLayout, setViewport,
-    select, clearSelection, selectAll, importFiles, importDirectory, placeAssets, updateGeometry,
-    removeSelected, duplicateSelected, reorder, groupSelected, ungroupSelected, resetItemScale, arrangeItems,
+    openDrawer, closeDrawer, importFiles, importDirectory, placeAssets, updateGeometry,
+    removeItem, duplicateItem, reorderItem, resetItemScale, arrangeItems,
     updateAsset, deleteOriginal, undo, redo, focus, focusItem,
   };
 });

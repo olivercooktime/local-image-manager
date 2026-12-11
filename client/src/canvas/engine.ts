@@ -2,9 +2,6 @@ import Konva from 'konva';
 import { api } from '../api';
 import type { CanvasImage, CanvasViewport } from '../types';
 
-// 只允许左键触发图片拖拽，中键留给画布平移
-Konva.dragButtons = [0];
-
 export interface Geometry {
   id: string;
   x: number;
@@ -14,33 +11,26 @@ export interface Geometry {
 }
 
 export interface EngineHooks {
-  select(ids: string[], additive: boolean): void;
-  clearSelection(): void;
+  openDetail(itemId: string): void;
+  closeDetail(): void;
   geometry(list: Geometry[]): void;
   viewport(v: CanvasViewport): void;
   contextMenu(itemId: string | null, clientX: number, clientY: number): void;
-  preview(assetId: string): void;
 }
 
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 8;
 const MIN_ITEM_SIZE = 24;
-const ACCENT = '#4f8cff';
 const IMAGE_CACHE_LIMIT = 500;
 const MAX_CONCURRENT_LOADS = 8;
 
-/** 无限画布引擎：封装 Konva 舞台，负责渲染、视口、拖拽缩放与分级加载 */
+/** 无限画布引擎：封装 Konva 舞台，负责渲染、视口平移缩放、Ctrl 单图操作与分级加载 */
 export class CanvasEngine {
   private stage: Konva.Stage;
   private imageLayer = new Konva.Layer();
-  private uiLayer = new Konva.Layer();
-  private transformer: Konva.Transformer;
-  private marquee = new Konva.Rect({ stroke: ACCENT, strokeWidth: 1, fill: 'rgba(79,140,255,0.12)', visible: false, listening: false });
   private nodes = new Map<string, Konva.Image>();
-  private selectedIds: string[] = [];
-  private spaceDown = false;
-  private handTool = false;
   private panning = false;
+  private draggingItem = false;
   private frame = 0;
   /** 右侧详情抽屉占用的宽度，适应视口时需要避开 */
   rightInset = 0;
@@ -56,42 +46,20 @@ export class CanvasEngine {
     private hooks: EngineHooks
   ) {
     this.stage = new Konva.Stage({ container, width: container.clientWidth, height: container.clientHeight });
-    this.stage.add(this.imageLayer, this.uiLayer);
+    this.stage.add(this.imageLayer);
 
-    this.transformer = new Konva.Transformer({
-      rotateEnabled: false,
-      keepRatio: true,
-      flipEnabled: false,
-      enabledAnchors: ['top-left', 'top-right', 'bottom-left', 'bottom-right'],
-      borderStroke: ACCENT,
-      borderStrokeWidth: 1.5,
-      anchorStroke: ACCENT,
-      anchorFill: '#fff',
-      anchorSize: 9,
-      anchorCornerRadius: 2,
-      ignoreStroke: true,
-      boundBoxFunc: (oldBox, newBox) =>
-        newBox.width < MIN_ITEM_SIZE * this.stage.scaleX() || newBox.height < MIN_ITEM_SIZE * this.stage.scaleX()
-          ? oldBox
-          : newBox,
-    });
-    this.transformer.on('transformend', () => this.commitTransform());
-    this.uiLayer.add(this.transformer, this.marquee);
-
-    this.stage.on('mousedown', (e) => this.onStageMouseDown(e));
-    this.stage.on('contextmenu', (e) => {
-      e.evt.preventDefault();
-      const target = e.target;
-      this.hooks.contextMenu(target === this.stage ? null : target.id(), e.evt.clientX, e.evt.clientY);
-    });
     container.addEventListener('wheel', this.onWheel, { passive: false });
-    container.addEventListener('mousedown', this.onPanMouseDown, true);
+    container.addEventListener('mousedown', this.onMouseDown);
+    container.addEventListener('dblclick', this.onDblClick);
+    container.addEventListener('contextmenu', this.onContextMenu);
     container.addEventListener('auxclick', (e) => e.preventDefault());
   }
 
   destroy() {
     this.container.removeEventListener('wheel', this.onWheel);
-    this.container.removeEventListener('mousedown', this.onPanMouseDown, true);
+    this.container.removeEventListener('mousedown', this.onMouseDown);
+    this.container.removeEventListener('dblclick', this.onDblClick);
+    this.container.removeEventListener('contextmenu', this.onContextMenu);
     cancelAnimationFrame(this.frame);
     this.stage.destroy();
   }
@@ -126,7 +94,6 @@ export class CanvasEngine {
     this.frame = requestAnimationFrame(() => {
       this.updateVisibility();
       this.imageLayer.batchDraw();
-      this.uiLayer.batchDraw();
       if (notify) this.hooks.viewport(this.viewport);
     });
   }
@@ -164,7 +131,6 @@ export class CanvasEngine {
       this.stage.position({ x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e });
       this.updateVisibility();
       this.imageLayer.batchDraw();
-      this.uiLayer.batchDraw();
       this.hooks.viewport(this.viewport);
       if (t < 1) requestAnimationFrame(step);
     };
@@ -204,7 +170,7 @@ export class CanvasEngine {
     this.animateTo({ scale: s, x: (size.width - this.rightInset) / 2 - wx * s, y: size.height / 2 - wy * s });
   }
 
-  /** 选中图片被详情抽屉遮挡时，向左平移让出位置 */
+  /** 打开详情抽屉时若图片被遮挡，向左平移让出位置 */
   reveal(id: string) {
     const node = this.nodes.get(id);
     if (!node) return;
@@ -221,24 +187,8 @@ export class CanvasEngine {
     return { x: -this.stage.x() / s - w * margin, y: -this.stage.y() / s - h * margin, width: w * (1 + margin * 2), height: h * (1 + margin * 2) };
   }
 
-  // ---------- 工具状态 ----------
-
-  setTool(tool: 'select' | 'hand') {
-    this.handTool = tool === 'hand';
-    this.updateCursor();
-  }
-
-  setSpace(down: boolean) {
-    this.spaceDown = down;
-    this.updateCursor();
-  }
-
-  private get panMode() {
-    return this.handTool || this.spaceDown;
-  }
-
   private updateCursor() {
-    this.container.style.cursor = this.panning ? 'grabbing' : this.panMode ? 'grab' : 'default';
+    this.container.style.cursor = this.draggingItem ? 'move' : this.panning ? 'grabbing' : 'default';
   }
 
   // ---------- 同步数据 ----------
@@ -274,14 +224,7 @@ export class CanvasEngine {
       children.sort((a, b) => (a.getAttr('z') ?? 0) - (b.getAttr('z') ?? 0));
       children.forEach((c, i) => ((c as unknown as { index: number }).index = i));
     }
-    this.setSelection(this.selectedIds.filter((id) => this.nodes.has(id)));
     this.refresh(false);
-  }
-
-  setSelection(ids: string[]) {
-    this.selectedIds = ids;
-    this.transformer.nodes(ids.map((id) => this.nodes.get(id)).filter((n): n is Konva.Image => !!n));
-    this.uiLayer.batchDraw();
   }
 
   private createNode(item: CanvasImage) {
@@ -289,69 +232,34 @@ export class CanvasEngine {
       id: item.id,
       image: undefined,
       fill: '#e4e7ec',
-      draggable: true,
+      draggable: false,
       visible: false,
       perfectDrawEnabled: false,
       shadowForStrokeEnabled: false,
     });
     node.setAttr('assetId', item.assetId);
-
-    let dragStart: Map<string, { x: number; y: number }> | null = null;
-    node.on('mousedown', (e) => {
-      if (e.evt.button !== 0 || this.panMode) return;
-      if (e.evt.shiftKey) this.hooks.select([item.id], true);
-      else if (!this.selectedIds.includes(item.id)) this.hooks.select([item.id], false);
-    });
-    node.on('click', (e) => {
-      // 多选状态下无拖拽的单击，收敛为只选中当前图片
-      if (e.evt.button === 0 && !e.evt.shiftKey && this.selectedIds.length > 1 && this.selectedIds.includes(item.id)) {
-        this.hooks.select([item.id], false);
-      }
-    });
-    node.on('dblclick dbltap', () => this.hooks.preview(node.getAttr('assetId')));
-    node.on('dragstart', () => {
-      if (this.panMode) {
-        node.stopDrag();
-        return;
-      }
-      dragStart = new Map();
-      for (const id of this.selectedIds.includes(item.id) ? this.selectedIds : [item.id]) {
-        const n = this.nodes.get(id);
-        if (n) dragStart.set(id, { x: n.x(), y: n.y() });
-      }
-    });
-    node.on('dragmove', () => {
-      if (!dragStart) return;
-      const origin = dragStart.get(item.id)!;
-      const dx = node.x() - origin.x;
-      const dy = node.y() - origin.y;
-      for (const [id, p] of dragStart) {
-        if (id !== item.id) this.nodes.get(id)?.position({ x: p.x + dx, y: p.y + dy });
-      }
-    });
-    node.on('dragend', () => {
-      if (!dragStart) return;
-      const moved = [...dragStart.keys()].map((id) => this.geometryOf(id)).filter((g): g is Geometry => !!g);
-      dragStart = null;
-      this.hooks.geometry(moved);
-    });
     return node;
+  }
+
+  /** 按渲染层级从顶到底查找容器坐标 (px, py) 命中的图片节点 */
+  private hitNodeAt(px: number, py: number): Konva.Image | null {
+    const s = this.stage.scaleX();
+    const wx = (px - this.stage.x()) / s;
+    const wy = (py - this.stage.y()) / s;
+    const children = this.imageLayer.children;
+    for (let i = children.length - 1; i >= 0; i--) {
+      const n = children[i];
+      if (!(n instanceof Konva.Image) || !n.visible()) continue;
+      if (wx >= n.x() && wx <= n.x() + n.width() && wy >= n.y() && wy <= n.y() + n.height()) {
+        return n;
+      }
+    }
+    return null;
   }
 
   private geometryOf(id: string): Geometry | null {
     const n = this.nodes.get(id);
     return n ? { id, x: n.x(), y: n.y(), width: n.width() * n.scaleX(), height: n.height() * n.scaleY() } : null;
-  }
-
-  /** 缩放手柄操作结束：把节点缩放值折算为显示尺寸 */
-  private commitTransform() {
-    const result: Geometry[] = [];
-    for (const n of this.transformer.nodes()) {
-      n.setAttrs({ width: n.width() * n.scaleX(), height: n.height() * n.scaleY(), scaleX: 1, scaleY: 1 });
-      result.push(this.geometryOf(n.id())!);
-    }
-    this.refresh(false);
-    this.hooks.geometry(result);
   }
 
   // ---------- 分级加载与视口裁剪 ----------
@@ -366,7 +274,7 @@ export class CanvasEngine {
       if (visible) this.ensureImage(node);
       else if (node.image()) {
         node.image(undefined);
-        node.fillEnabled(true);
+        node.fill('#e4e7ec');
         node.setAttr('lod', 0);
       }
     }
@@ -382,7 +290,7 @@ export class CanvasEngine {
       node.setAttr('loading', 0);
       if (!img || !node.getStage()) return;
       node.image(img);
-      node.fillEnabled(false);
+      node.fill('transparent');
       node.setAttr('lod', level);
       this.imageLayer.batchDraw();
     });
@@ -425,6 +333,19 @@ export class CanvasEngine {
 
   // ---------- 交互 ----------
 
+  private onDblClick = (e: MouseEvent) => {
+    const box = this.container.getBoundingClientRect();
+    const hit = this.hitNodeAt(e.clientX - box.left, e.clientY - box.top);
+    if (hit) this.hooks.openDetail(hit.id());
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    const box = this.container.getBoundingClientRect();
+    const hit = this.hitNodeAt(e.clientX - box.left, e.clientY - box.top);
+    this.hooks.contextMenu(hit ? hit.id() : null, e.clientX, e.clientY);
+  };
+
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
     const box = this.container.getBoundingClientRect();
@@ -432,10 +353,10 @@ export class CanvasEngine {
     const py = e.clientY - box.top;
     const factor = Math.pow(1.0015, -e.deltaY);
 
-    if (e.altKey) {
-      // Alt + 滚轮：只缩放鼠标所在的图片（以图片中心为基准）
-      const hit = this.stage.getIntersection({ x: px, y: py });
-      if (!hit || !(hit instanceof Konva.Image)) return;
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl + 滚轮：单独缩放鼠标所在的图片（以图片中心为基准）
+      const hit = this.hitNodeAt(px, py);
+      if (!hit) return;
       const w = hit.width();
       const h = hit.height();
       const nw = Math.max(MIN_ITEM_SIZE, w * factor);
@@ -463,67 +384,88 @@ export class CanvasEngine {
     }, 250);
   }
 
-  /** 中键、空格 + 左键、抓手工具：平移画布（捕获阶段拦截，避免触发图片拖拽） */
-  private onPanMouseDown = (e: MouseEvent) => {
-    const wantsPan = e.button === 1 || (e.button === 0 && this.panMode);
-    if (!wantsPan) return;
-    e.preventDefault();
-    e.stopPropagation();
-    this.panning = true;
-    this.updateCursor();
-    let lastX = e.clientX;
-    let lastY = e.clientY;
+  /**
+   * 鼠标按下：
+   * - Ctrl + 左键按住图片：拖动单个图片
+   * - 左键拖拽 / 中键拖拽：平移画布
+   * - 点击空白处（无拖动）：关闭右侧详情抽屉
+   */
+  private onMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    const box = this.container.getBoundingClientRect();
+    const px = e.clientX - box.left;
+    const py = e.clientY - box.top;
+
+    // Ctrl + 左键拖拽：移动单个图片
+    if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
+      const hit = this.hitNodeAt(px, py);
+      if (hit) {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origX = hit.x();
+        const origY = hit.y();
+        let moved = false;
+        this.draggingItem = true;
+        this.updateCursor();
+
+        const move = (ev: MouseEvent) => {
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+          if (!moved && Math.hypot(dx, dy) < 2) return;
+          moved = true;
+          const s = this.stage.scaleX();
+          hit.position({ x: origX + dx / s, y: origY + dy / s });
+          this.refresh(false);
+        };
+        const up = () => {
+          this.draggingItem = false;
+          this.updateCursor();
+          window.removeEventListener('mousemove', move);
+          window.removeEventListener('mouseup', up);
+          if (moved) {
+            const g = this.geometryOf(hit.id());
+            if (g) this.hooks.geometry([g]);
+          }
+        };
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', up);
+        return;
+      }
+    }
+
+    // 普通左键或中键拖拽：平移画布
+    if (e.button === 1) e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let lastX = startX;
+    let lastY = startY;
+    let moved = false;
+
     const move = (ev: MouseEvent) => {
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
+      if (!moved) {
+        moved = true;
+        this.panning = true;
+        this.updateCursor();
+      }
       this.stage.position({ x: this.stage.x() + ev.clientX - lastX, y: this.stage.y() + ev.clientY - lastY });
       lastX = ev.clientX;
       lastY = ev.clientY;
       this.refresh(true);
     };
     const up = () => {
-      this.panning = false;
-      this.updateCursor();
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
+      if (this.panning) {
+        this.panning = false;
+        this.updateCursor();
+      }
+      if (!moved && e.button === 0) {
+        if (!this.hitNodeAt(px, py)) this.hooks.closeDetail();
+      }
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
-
-  /** 空白区域左键拖拽：框选；无拖动的单击：取消选中 */
-  private onStageMouseDown(e: Konva.KonvaEventObject<MouseEvent>) {
-    if (e.target !== this.stage || e.evt.button !== 0 || this.panMode) return;
-    const startClientX = e.evt.clientX;
-    const startClientY = e.evt.clientY;
-    const additive = e.evt.shiftKey;
-    const origin = this.clientToWorld(startClientX, startClientY);
-    let moved = false;
-    const rectOf = (ev: MouseEvent) => {
-      const p = this.clientToWorld(ev.clientX, ev.clientY);
-      return { x: Math.min(origin.x, p.x), y: Math.min(origin.y, p.y), width: Math.abs(p.x - origin.x), height: Math.abs(p.y - origin.y) };
-    };
-    const move = (ev: MouseEvent) => {
-      if (!moved && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 4) return;
-      moved = true;
-      this.marquee.setAttrs({ ...rectOf(ev), visible: true, strokeWidth: 1 / this.stage.scaleX() });
-      this.uiLayer.batchDraw();
-    };
-    const up = (ev: MouseEvent) => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
-      this.marquee.visible(false);
-      this.uiLayer.batchDraw();
-      if (!moved) {
-        if (!additive) this.hooks.clearSelection();
-        return;
-      }
-      const r = rectOf(ev);
-      const hit: string[] = [];
-      for (const [id, n] of this.nodes) {
-        if (n.x() < r.x + r.width && n.x() + n.width() > r.x && n.y() < r.y + r.height && n.y() + n.height() > r.y) hit.push(id);
-      }
-      this.hooks.select(hit, additive);
-    };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
-  }
 }

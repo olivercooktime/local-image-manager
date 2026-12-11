@@ -43,9 +43,8 @@ function draw() {
   const sx = (x: number) => (x - bounds.x) * scale + transform.offX;
   const sy = (y: number) => (y - bounds.y) * scale + transform.offY;
 
-  const selected = new Set(store.selection);
   for (const r of rects) {
-    ctx.fillStyle = selected.has(r.id) ? '#4f8cff' : '#b7bdc8';
+    ctx.fillStyle = store.drawerItemId === r.id ? '#4f8cff' : '#b7bdc8';
     ctx.fillRect(sx(r.x), sy(r.y), Math.max(1.5, r.width * scale), Math.max(1.5, r.height * scale));
   }
   ctx.strokeStyle = '#2f6fed';
@@ -69,7 +68,7 @@ function onPointer(e: MouseEvent) {
 }
 
 onMounted(draw);
-watch([() => store.items, () => store.viewport, () => store.selection, () => store.stageSize], schedule, { deep: false });
+watch([() => store.items, () => store.viewport, () => store.drawerItemId, () => store.stageSize], schedule, { deep: false });
 </script>
 
 <template>
