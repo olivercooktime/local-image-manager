@@ -1,0 +1,52 @@
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: #1f2329;
+  background: #f2f3f5;
+  user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+/* 悬浮面板的统一外观：白底、细边框、轻阴影 */
+.float-panel {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #3b4350;
+  font-size: 13px;
+  cursor: pointer;
+}
+.icon-btn:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.06);
+}
+.icon-btn.active {
+  background: #e6efff;
+  color: #2f6fed;
+}
+.icon-btn:disabled {
+  color: #b8bcc4;
+  cursor: not-allowed;
+}
