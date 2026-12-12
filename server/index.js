@@ -1,5 +1,6 @@
 const express = require('express');
-const cors = require('cors');
+const media = require('./media');
+const platform = require('./platform');
 const multer = require('multer');
 const sharp = require('sharp');
 const path = require('path');
@@ -9,52 +10,51 @@ const crypto = require('crypto');
 const db = require('./db');
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const localEnv = path.join(__dirname, '..', '.env.local');
+if (fs.existsSync(localEnv)) process.loadEnvFile(localEnv);
+const PORT = process.env.PORT || process.env.LIM_API_PORT || 3001;
 
-app.use(cors());
+// 仅供本机工作台使用，文件操作只接受来自本机页面的请求。
+app.use((req,res,next) => {
+  const origin = req.get('origin');
+  if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))
+    return res.sendStatus(403);
+  next();
+});
 app.use(express.json({ limit: '50mb' }));
 
-const root = path.join(__dirname, '..');
+const root = process.env.LIM_HOME || path.resolve(__dirname, '..');
 const uploadsDir = path.join(root, 'uploads');
 const thumbsDir = path.join(root, 'data', 'thumbs');
 fs.mkdirSync(uploadsDir, { recursive: true });
 fs.mkdirSync(thumbsDir, { recursive: true });
 
 // sharp 能解码的格式；缩略图只提供这两档，由客户端按缩放比例选择
-const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif']);
 const THUMB_SIZES = [320, 1600];
-const MIME_MAP = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.avif': 'image/avif',
-};
-
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadsDir),
     filename: (_req, file, cb) => {
       // multer 以 latin1 解析文件名，这里还原为 UTF-8
       file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const ext = path.extname(file.originalname) || '.png';
+      file.originalname = media.safeName(file.originalname);
+      const ext = '.part';
       cb(null, `${crypto.randomUUID()}${ext}`);
     },
   }),
-  fileFilter: (_req, file, cb) => cb(null, file.mimetype.startsWith('image/')),
 });
 
 const uid = () => crypto.randomUUID();
 
-/** 数据库行 -> 前端 ImageAsset */
+/** 数据库行 -> 前端 Asset */
 function toAsset(r) {
   return {
     id: r.id,
     fileName: r.file_name,
     filePath: r.file_path,
     mimeType: r.mime_type,
+    kind: media.kind(r.mime_type),
+    duration: r.duration,
     fileSize: r.file_size,
     originalWidth: r.original_width,
     originalHeight: r.original_height,
@@ -68,17 +68,21 @@ function toAsset(r) {
   };
 }
 
-/** 数据库行 -> 前端 CanvasImage */
+/** 数据库行 -> 前端 CanvasItem */
 function toItem(r) {
   return {
     id: r.id,
-    assetId: r.asset_id,
+    assetId: r.asset_id ?? '',
+    markdown: r.markdown,
+    ...JSON.parse(r.decoration || '{}'),
+    addedAt: r.added_at,
     x: r.x,
     y: r.y,
     width: r.width,
     height: r.height,
     zIndex: r.z_index,
     groupId: r.group_id || null,
+    collapsed: !!r.collapsed,
   };
 }
 
@@ -90,6 +94,10 @@ function toCanvas(r) {
 async function ensureThumb(asset, size) {
   const target = path.join(thumbsDir, `${asset.id}_${size}.webp`);
   if (!fs.existsSync(target)) {
+    if (media.kind(asset.mime_type) !== 'image') {
+      await media.cover(asset,size,target);
+      return target;
+    }
     await sharp(asset.file_path, { animated: false })
       .rotate()
       .resize(size, size, { fit: 'inside', withoutEnlargement: true })
@@ -99,23 +107,67 @@ async function ensureThumb(asset, size) {
   return target;
 }
 
-/** 读取图片文件并写入 assets 表；无法解码的文件返回 null */
-async function registerAsset(filePath, fileName, source) {
+// 同一大小的文件串行比对，避免并发上传同时通过查重。缓存仅在文件未变化时有效。
+const sizeLocks = new Map();
+const hashes = new Map();
+async function digest(file, stat) {
+  const key = stat.size + ':' + stat.mtimeMs + ':' + stat.ctimeMs;
+  const cached = hashes.get(file);
+  if (cached?.key === key) return cached.hash;
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  const value = hash.digest('hex');
+  hashes.set(file, { key, hash: value });
+  return value;
+}
+
+async function importUnique(file, name, source) {
+  const stat = await fsp.stat(file);
+  const previous = sizeLocks.get(stat.size);
+  const task = (async () => {
+    await previous?.catch(() => {});
+    const candidates = db.prepare('SELECT * FROM assets WHERE file_size = ?').all(stat.size);
+    for (const row of candidates) {
+      const other = await fsp.stat(row.file_path).catch(() => null);
+      if (!other || other.size !== stat.size) continue;
+      const existing = await digest(row.file_path, other).catch(() => null);
+      if (existing && existing === await digest(file, stat)) {
+        // 仅清理 multer 刚写入的副本。
+        if (row.file_path !== file) {
+          await fsp.unlink(file);
+          hashes.delete(file);
+        }
+        return { asset: toAsset(row), added: false };
+      }
+    }
+    const asset = await registerAsset(file, name, source);
+    return asset && { asset, added: true };
+  })();
+  sizeLocks.set(stat.size, task);
   try {
+    return await task;
+  } finally {
+    if (sizeLocks.get(stat.size) === task) sizeLocks.delete(stat.size);
+  }
+}
+
+async function registerAsset(filePath, fileName, source) {
     const stat = await fsp.stat(filePath);
-    const meta = await sharp(filePath).metadata();
-    if (!meta.width || !meta.height) return null;
-    // EXIF 方向 5-8 表示图片旋转了 90 度，宽高需要对调
-    const swap = meta.orientation && meta.orientation >= 5;
-    const ext = path.extname(fileName).toLowerCase();
+    const [mimeType,width,height,duration] = await media.inspect(filePath,fileName);
+    const id = uid();
+    const dir = path.join(root,'library',media.kind(mimeType),id);
+    const destination = path.join(dir,fileName);
+    await fsp.mkdir(dir,{recursive:true});
+    await fsp.rename(filePath,destination);
+    hashes.delete(filePath);
     const row = {
-      id: uid(),
+      id, duration,
       file_name: fileName,
-      file_path: filePath,
-      mime_type: MIME_MAP[ext] || 'image/png',
+      file_path: destination,
+      mime_type: mimeType,
       file_size: stat.size,
-      original_width: swap ? meta.height : meta.width,
-      original_height: swap ? meta.width : meta.height,
+      original_width: width,
+      original_height: height,
       source,
       title: path.basename(fileName, path.extname(fileName)),
       tags: '[]',
@@ -126,15 +178,11 @@ async function registerAsset(filePath, fileName, source) {
     };
     db.prepare(
       `INSERT INTO assets (id, file_name, file_path, mime_type, file_size, original_width, original_height,
-        source, title, tags, remark, created_at, modified_at, imported_at)
+        source, title, tags, remark, created_at, modified_at, imported_at, duration)
        VALUES (@id, @file_name, @file_path, @mime_type, @file_size, @original_width, @original_height,
-        @source, @title, @tags, @remark, @created_at, @modified_at, @imported_at)`
+        @source, @title, @tags, @remark, @created_at, @modified_at, @imported_at, @duration)`
     ).run(row);
-    await ensureThumb(row, THUMB_SIZES[0]);
     return toAsset(row);
-  } catch {
-    return null;
-  }
 }
 
 /** 限制并发数的批量处理 */
@@ -149,20 +197,6 @@ async function mapPool(list, limit, fn) {
   });
   await Promise.all(workers);
   return results;
-}
-
-/** 递归扫描目录下的图片文件 */
-async function scanDirectory(dir, out = []) {
-  const entries = await fsp.readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (!entry.name.startsWith('.') && entry.name !== 'node_modules') await scanDirectory(full, out);
-    } else if (entry.isFile() && IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-      out.push(full);
-    }
-  }
-  return out;
 }
 
 const wrap = (fn) => (req, res) =>
@@ -199,9 +233,31 @@ app.put('/api/canvases/:id/viewport', (req, res) => {
   res.json({ success: true });
 });
 
+function withNotes(rows, id) {
+  const notes = db.prepare('SELECT * FROM notes WHERE canvas_id = ?').all(id);
+  return rows.concat(notes).sort((a, b) => a.z_index - b.z_index);
+}
+
+const saveNote = db.prepare(`
+  INSERT INTO notes (id, canvas_id, markdown, x, y, width, height, z_index, group_id, collapsed, added_at, decoration)
+  VALUES (@id, @canvasId, @markdown, @x, @y, @width, @height, @zIndex, @groupId, @collapsed, @addedAt, @decoration)
+  ON CONFLICT(id) DO UPDATE SET markdown = @markdown, x = @x, y = @y, width = @width,
+    height = @height, z_index = @zIndex, group_id = @groupId, collapsed = @collapsed, decoration = @decoration
+`);
+
+function decoration(it) {
+  return JSON.stringify({frame: typeof it.frame === 'string' ? it.frame.slice(0,80) : undefined,
+    links: Array.isArray(it.links) ? it.links.filter(id=>typeof id==='string') : undefined});
+}
+
+function bindings(it, canvasId) {
+  return { ...it, canvasId, decoration: decoration(it), zIndex: it.zIndex || 0, collapsed: Number(!!it.collapsed),
+    groupId: it.groupId || null, addedAt: Number(it.addedAt) || Date.now() };
+}
+
 app.get('/api/canvases/:id/items', (req, res) => {
   const rows = db.prepare('SELECT * FROM items WHERE canvas_id = ? ORDER BY z_index').all(req.params.id);
-  res.json({ items: rows.map(toItem) });
+  res.json({ items: withNotes(rows, req.params.id).map(toItem) });
 });
 
 /** 导出画布布局：图片以文件路径标识，便于在另一台机器上按路径重新关联 */
@@ -215,10 +271,10 @@ app.get('/api/canvases/:id/export', (req, res) => {
     )
     .all(req.params.id);
   res.json({
-    version: 1,
+    version: 2,
     name: canvas.name,
     viewport: toCanvas(canvas).viewport,
-    items: rows.map((r) => ({ ...toItem(r), assetId: undefined, filePath: r.file_path })),
+    items: withNotes(rows, req.params.id).map((r) => ({ ...toItem(r), assetId: undefined, filePath: r.file_path })),
   });
 });
 
@@ -238,16 +294,23 @@ app.post('/api/canvases/import', (req, res) => {
     );
     const find = db.prepare('SELECT id FROM assets WHERE file_path = ?');
     const insert = db.prepare(
-      `INSERT INTO items (id, canvas_id, asset_id, x, y, width, height, z_index, group_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO items (id, canvas_id, asset_id, x, y, width, height, z_index, group_id, collapsed, added_at, decoration)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
+    const mapping = new Map(items.map(it=>[it.id,uid()]));
     for (const it of items) {
+      const id = mapping.get(it.id) || uid();
+      if (Array.isArray(it.links)) it.links = it.links.map(target=>mapping.get(target)).filter(Boolean);
+      if (typeof it.markdown === 'string') {
+        saveNote.run(bindings({ ...it, id }, canvasId));
+        continue;
+      }
       const asset = find.get(it.filePath);
       if (!asset) {
         missing++;
         continue;
       }
-      insert.run(uid(), canvasId, asset.id, it.x, it.y, it.width, it.height, it.zIndex || 0, it.groupId || null);
+      insert.run(id, canvasId, asset.id, it.x, it.y, it.width, it.height, it.zIndex || 0, it.groupId || null, Number(!!it.collapsed), Number(it.addedAt) || Date.now(), decoration(it));
     }
   })();
   res.status(201).json({
@@ -256,30 +319,53 @@ app.post('/api/canvases/import', (req, res) => {
   });
 });
 
-// ---------- 画布图片对象 ----------
+// ---------- 画布元素 ----------
 
 /** 批量新增或更新画布对象（拖拽结束后一次性提交） */
 app.put('/api/items/bulk', (req, res) => {
   const { canvasId, items } = req.body;
   const upsert = db.prepare(
-    `INSERT INTO items (id, canvas_id, asset_id, x, y, width, height, z_index, group_id)
-     VALUES (@id, @canvasId, @assetId, @x, @y, @width, @height, @zIndex, @groupId)
+    `INSERT INTO items (id, canvas_id, asset_id, x, y, width, height, z_index, group_id, collapsed, added_at, decoration)
+     VALUES (@id, @canvasId, @assetId, @x, @y, @width, @height, @zIndex, @groupId, @collapsed, @addedAt, @decoration)
      ON CONFLICT(id) DO UPDATE SET x = @x, y = @y, width = @width, height = @height,
-       z_index = @zIndex, group_id = @groupId`
+       z_index = @zIndex, group_id = @groupId, collapsed = @collapsed, decoration = @decoration`
   );
   db.transaction(() => {
-    for (const it of items) upsert.run({ ...it, canvasId, groupId: it.groupId || null });
+    for (const it of items) {
+      const stmt = typeof it.markdown === 'string' ? saveNote : upsert;
+      stmt.run(bindings(it, canvasId));
+    }
   })();
   res.json({ success: true });
 });
 
 app.post('/api/items/delete', (req, res) => {
   const del = db.prepare('DELETE FROM items WHERE id = ?');
-  db.transaction(() => req.body.ids.forEach((id) => del.run(id)))();
+  const delNote = db.prepare('DELETE FROM notes WHERE id = ?');
+  db.transaction(() => req.body.ids.forEach((id) => {
+    del.run(id);
+    delNote.run(id);
+  }))();
   res.json({ success: true });
 });
 
-// ---------- 图片资源 ----------
+// ---------- 文件资源 ----------
+
+app.post('/api/platform', wrap(async (req,res) => {
+  const {ids,action} = req.body;
+  if (!Array.isArray(ids) || !ids.length || process.platform !== 'win32') return res.sendStatus(400);
+  const lookup = db.prepare('SELECT * FROM assets WHERE id = ?');
+  const rows = [...new Set(ids)].map(id=>lookup.get(id));
+  if (rows.some(row=>!row)) return res.status(404).json({error:'资源不存在'});
+  if (action==='copy' || action==='files') await platform.copy(rows, root, action==='copy');
+  else if (action==='open' || action==='reveal') await platform.open(rows[0],action==='reveal');
+  else return res.sendStatus(400);
+  res.json({success:true});
+}));
+
+app.get('/api/assets/locations', (_req,res) => {
+  res.json({locations:db.prepare('SELECT asset_id assetId,canvas_id canvasId,id FROM items').all()});
+});
 
 app.get('/api/assets', (_req, res) => {
   res.json({ assets: db.prepare('SELECT * FROM assets ORDER BY imported_at').all().map(toAsset) });
@@ -291,47 +377,17 @@ app.post(
   wrap(async (req, res) => {
     const source = req.body.source === 'clipboard' ? 'clipboard' : 'upload';
     const files = req.files || [];
-    if (!files.length) return res.status(400).json({ error: '没有可导入的图片' });
+    if (!files.length) return res.status(400).json({ error: '没有可导入的文件' });
     const results = await mapPool(files, 6, (f) =>
-      registerAsset(path.resolve(f.path), f.originalname || f.filename, source)
+      importUnique(path.resolve(f.path), f.originalname || f.filename, source)
     );
-    res.status(201).json({ assets: results.filter(Boolean) });
-  })
-);
-
-app.post(
-  '/api/assets/scan',
-  wrap(async (req, res) => {
-    const dirPath = String(req.body.dirPath || '').trim();
-    if (!dirPath) return res.status(400).json({ error: '请提供本地文件夹路径' });
-    const dir = path.resolve(dirPath);
-    let stat;
-    try {
-      stat = await fsp.stat(dir);
-    } catch {
-      return res.status(400).json({ error: `路径不存在: ${dir}` });
-    }
-    if (!stat.isDirectory()) return res.status(400).json({ error: `该路径不是文件夹: ${dir}` });
-
-    const files = await scanDirectory(dir);
-    const existing = db.prepare('SELECT * FROM assets WHERE file_path = ?');
-    const known = files.map((f) => existing.get(f)).filter(Boolean).map(toAsset);
-    const fresh = files.filter((f) => !existing.get(f));
-    const results = await mapPool(fresh, 6, (f) => registerAsset(f, path.basename(f), 'directory'));
-    const added = results.filter(Boolean);
-    // 返回目录下全部可用图片（含之前已索引的），由前端决定哪些需要放回画布
-    res.json({
-      scanned: files.length,
-      added: added.length,
-      skipped: fresh.length - added.length,
-      assets: [...known, ...added],
-    });
+    res.status(201).json({ assets: results.filter(Boolean).map(r => r.asset) });
   })
 );
 
 app.patch('/api/assets/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM assets WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '图片不存在' });
+  if (!row) return res.status(404).json({ error: '资源不存在' });
   const title = req.body.title ?? row.title;
   const remark = req.body.remark ?? row.remark;
   const tags = Array.isArray(req.body.tags) ? JSON.stringify(req.body.tags) : row.tags;
@@ -344,7 +400,7 @@ app.delete(
   '/api/assets/:id',
   wrap(async (req, res) => {
     const row = db.prepare('SELECT * FROM assets WHERE id = ?').get(req.params.id);
-    if (!row) return res.status(404).json({ error: '图片不存在' });
+    if (!row) return res.status(404).json({ error: '资源不存在' });
     if (req.query.deleteFile === 'true') {
       try {
         await fsp.access(row.file_path, fs.constants.W_OK);
@@ -362,6 +418,9 @@ app.delete(
 app.get('/api/assets/:id/file', (req, res) => {
   const row = db.prepare('SELECT * FROM assets WHERE id = ?').get(req.params.id);
   if (!row || !fs.existsSync(row.file_path)) return res.status(404).json({ error: '文件不存在' });
+  res.set('X-Content-Type-Options','nosniff');
+  res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  if (media.kind(row.mime_type)==='file' || media.kind(row.mime_type)==='archive') res.attachment(row.file_name);
   res.type(row.mime_type);
   res.set('Cache-Control', 'private, max-age=86400');
   res.sendFile(row.file_path);
@@ -380,12 +439,21 @@ app.get(
 );
 
 // 生产环境托管前端构建产物
-const clientDist = path.join(root, 'client', 'dist');
+const clientDist = path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
   app.get('*', (_req, res) => res.sendFile(path.join(clientDist, 'index.html')));
 }
 
-app.listen(PORT, () => {
-  console.log(`Local Image Manager server running at http://localhost:${PORT}`);
+if (process.send) process.once('disconnect', () => process.exit(0));
+app.use((err, _req, res, _next) => {
+  console.error(err.message);
+  res.status(500).json({error:'请求处理失败，请检查文件及剩余空间'});
 });
+const server = app.listen(Number(PORT), '127.0.0.1', () => {
+  const port = server.address().port;
+  process.send?.({port});
+  console.log(`Local Image Manager server running at http://localhost:${port}`);
+});
+// 大型视频以流式上传，不受默认五分钟请求时限影响。
+server.requestTimeout = 0;

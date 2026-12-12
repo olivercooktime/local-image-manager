@@ -3,14 +3,14 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const dataDir = path.join(__dirname, '..', 'data');
+const dataDir = path.join(process.env.LIM_HOME || path.resolve(__dirname,'..'), 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 const db = new Database(path.join(dataDir, 'library.db'));
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-// 数据分三层：assets（原始图片资源）、items（画布图片对象）、canvases（画布与视口）
+// 数据分三层：assets（本地文件资源）、items（画布元素）、canvases（画布与视口）
 db.exec(`
   CREATE TABLE IF NOT EXISTS canvases (
     id TEXT PRIMARY KEY,
@@ -62,4 +62,31 @@ if (!db.prepare('SELECT 1 FROM canvases LIMIT 1').get()) {
   );
 }
 
+if (!db.pragma('table_info(items)').some(c => c.name === 'collapsed')) {
+  db.exec('ALTER TABLE items ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0');
+}
+if (!db.pragma('table_info(items)').some(c => c.name === 'added_at')) {
+  db.transaction(() => {
+    db.exec('ALTER TABLE items ADD COLUMN added_at INTEGER');
+    db.exec('UPDATE items SET added_at = (SELECT imported_at FROM assets WHERE assets.id = items.asset_id)');
+  })();
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    canvas_id TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+    markdown TEXT NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+    z_index INTEGER NOT NULL DEFAULT 0,
+    group_id TEXT, collapsed INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_notes_canvas ON notes(canvas_id);
+`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_assets_size ON assets(file_size)');
+db.transaction(() => {
+  for (const [table,column,type] of [['assets','duration','REAL'],['items','decoration','TEXT'],['notes','decoration','TEXT']]) {
+    if (!db.pragma('table_info('+table+')').some(c => c.name === column))
+      db.exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+type);
+  }
+})();
 module.exports = db;

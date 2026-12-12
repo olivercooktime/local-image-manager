@@ -1,6 +1,7 @@
 import type { ArrangeMode } from './types';
 
 export interface Box {
+  pixels?: number;
   id: string;
   width: number;
   height: number;
@@ -99,6 +100,18 @@ function equalHeight(boxes: Box[]): Placed[] {
 
 /** 计算排列结果，坐标以 (0, 0) 为块的左上角 */
 export function arrange(mode: ArrangeMode, boxes: Box[]): Placed[] {
+  if (mode === 'masonry') {
+    const cols = Math.max(1, Math.round(Math.sqrt(boxes.length * TARGET_RATIO)));
+    const heights = Array<number>(cols).fill(0);
+    return boxes.map(({ id, width, height }) => {
+      const y = Math.min(...heights);
+      const col = heights.indexOf(y);
+      const h = ROW_HEIGHT * height / width;
+      heights[col] += h + GAP;
+      return { id, x: col * (ROW_HEIGHT + GAP), y, width: ROW_HEIGHT, height: h };
+    });
+  }
+  if (mode === 'size') return grid([...boxes].sort((a, b) => (b.pixels ?? b.width * b.height) - (a.pixels ?? a.width * a.height)));
   if (mode === 'grid') return grid(boxes);
   if (mode === 'equalHeight') return equalHeight(boxes);
   return compact(boxes);

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue';
+import { Map as MapIcon, ChevronDown } from 'lucide-vue-next';
 import { useWorkspace } from '../stores/workspace';
 import { engineRef } from '../canvas/instance';
 import { boundsOf } from '../layout';
 
-const W = 200;
-const H = 130;
+const expanded = ref(true);
+const W = 168;
+const H = 98;
 const store = useWorkspace();
 const canvas = ref<HTMLCanvasElement>();
 let frame = 0;
@@ -27,7 +29,7 @@ function draw() {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, W, H);
 
-  const rects = [...store.items.values()];
+  const rects = [...store.visibleItems.values()];
   const view = viewWorldRect();
   const bounds = boundsOf([...rects, view]);
   if (!bounds) return;
@@ -44,10 +46,12 @@ function draw() {
   const sy = (y: number) => (y - bounds.y) * scale + transform.offY;
 
   for (const r of rects) {
-    ctx.fillStyle = store.drawerItemId === r.id ? '#4f8cff' : '#b7bdc8';
+    ctx.fillStyle = store.drawerItemId === r.id ? '#7864ed' : '#b8b4d6';
     ctx.fillRect(sx(r.x), sy(r.y), Math.max(1.5, r.width * scale), Math.max(1.5, r.height * scale));
   }
-  ctx.strokeStyle = '#2f6fed';
+  ctx.fillStyle = '#7963ed0c';
+  ctx.fillRect(sx(view.x), sy(view.y), view.width * scale, view.height * scale);
+  ctx.strokeStyle = '#7462df';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(sx(view.x), sy(view.y), view.width * scale, view.height * scale);
 }
@@ -68,25 +72,25 @@ function onPointer(e: MouseEvent) {
 }
 
 onMounted(draw);
-watch([() => store.items, () => store.viewport, () => store.drawerItemId, () => store.stageSize], schedule, { deep: false });
+watch([() => store.visibleItems, () => store.viewport, () => store.drawerItemId, () => store.stageSize], schedule, { deep: false });
 </script>
 
 <template>
-  <div v-if="store.itemCount" class="minimap float-panel">
-    <canvas ref="canvas" :style="{ width: W + 'px', height: H + 'px' }" @mousedown="onPointer" />
+  <div v-if="store.itemCount" class="minimap float-panel" :style="{ width: expanded ? W + 6 + 'px' : '108px' }">
+    <button class="icon-btn" :aria-expanded="expanded" @click="expanded = !expanded">
+      <MapIcon :size="15"/>导航图<ChevronDown :size="15" :class="{ folded: !expanded }"/>
+    </button>
+    <canvas v-show="expanded" ref="canvas" :style="{ width: W + 'px', height: H + 'px' }" @mousedown="onPointer" />
   </div>
 </template>
 
 <style scoped>
-.minimap {
-  position: absolute;
-  left: 16px;
-  bottom: 18px;
-  z-index: 20;
-  padding: 4px;
-  line-height: 0;
-}
-canvas {
-  cursor: pointer;
+.minimap { position: absolute; left: var(--edge); bottom: var(--edge); padding: 3px; line-height: 0; }
+.icon-btn { width: 100%; height: 32px; font-size: 12px; color: #61697e; }
+.icon-btn svg:last-child { margin-left: auto; }
+.folded { transform: rotate(180deg); }
+canvas { display: block; margin: 3px; background: #f6f7fb; border-radius: 8px; cursor: pointer; }
+@container (width < 856px) or (height < 500px) {
+  .minimap { display: none; }
 }
 </style>

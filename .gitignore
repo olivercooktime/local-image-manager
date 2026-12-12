@@ -5,3 +5,8 @@ data/
 uploads/
 .DS_Store
 *.log
+/.env.local
+
+/server/native/*.exe
+/release/
+/library/

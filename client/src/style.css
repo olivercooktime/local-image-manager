@@ -1,52 +1,61 @@
-html,
-body,
-#app {
-  margin: 0;
-  height: 100%;
-  overflow: hidden;
-  font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  color: #1f2329;
-  background: #f2f3f5;
-  user-select: none;
+:root {
+  --accent: #6251dc;
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: #8577eb;
+  --el-color-primary-light-9: #f1efff;
+  --el-color-primary-dark-2: #4b3dba;
+  --el-border-radius-base: 9px;
+  --header: 72px;
+  --drawer: clamp(286px, 22vw, 324px);
+  --edge: clamp(16px, 1.7vw, 32px);
+  --shadow: 0 4px 14px #2125420a, 0 1px 3px #21254208;
 }
-
-input,
-textarea {
-  user-select: text;
+html, body, #app {
+  margin: 0; height: 100%; overflow: hidden;
+  font-family: Inter, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #202334; background: #f6f7fa; user-select: none;
 }
-
-/* 悬浮面板的统一外观：白底、细边框、轻阴影 */
+#app { position: relative; height: 100dvh; }
+input, textarea { user-select: text; }
+button, input { font-family: inherit; }
+button { touch-action: manipulation; }
+button:focus-visible { outline: 3px solid #a99ffa; outline-offset: 2px; }
 .float-panel {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 12px;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+  background: #fff; border: 1px solid #e2e4eb; border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 7px; height: 38px; min-width: 38px; padding: 0 10px;
+  border: none; border-radius: 10px; background: transparent; color: #454c60;
+  font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background .16s, color .16s;
+}
+.icon-btn svg { flex: none; }
+.icon-btn:hover:not(:disabled) { background: #f0f1f7; color: var(--accent); }
+.icon-btn:disabled { color: #b8bcc4; cursor: not-allowed; }
+.icon-btn.primary { background: var(--accent); color: white; padding: 0 15px; box-shadow: 0 2px 4px #4934b520; }
+.icon-btn.primary:hover:not(:disabled) { background: #5140c8; color: white; }
+body .el-popper.is-light { border-radius: 12px; box-shadow: 0 10px 32px #23234915; }
+body .el-dropdown-menu { padding: 5px; border-radius: 12px; max-height: 65dvh; overflow: auto; }
+body .el-dropdown-menu__item { padding: 8px 13px; border-radius: 7px; max-width: min(300px,70vw); overflow-wrap: anywhere; }
+body .el-dialog:not(.is-fullscreen), body .el-message-box {
+  max-width: calc(100vw - 28px); padding: 22px; border-radius: 18px;
+}
+body .el-dialog:not(.is-fullscreen) { margin: min(10dvh, 80px) auto 24px; }
+body .el-message { max-width: calc(100vw - 22px); }
+@media (max-width: 720px), (max-height: 500px) {
+  :root { --header: 58px; --edge: 12px; }
 }
 
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 32px;
-  min-width: 32px;
-  padding: 0 8px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #3b4350;
-  font-size: 13px;
-  cursor: pointer;
+.canvas-host { overflow: hidden; }
+.canvas-host .note-selection {
+  position: absolute; left: 0; top: 0; transform-origin: top left;
+  pointer-events: none; user-select: text;
 }
-.icon-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.06);
+.canvas-host .note-selection, .canvas-host .note-selection * {
+  color: transparent; background: transparent; border-color: transparent;
+  text-decoration: none; user-select: text;
 }
-.icon-btn.active {
-  background: #e6efff;
-  color: #2f6fed;
-}
-.icon-btn:disabled {
-  color: #b8bcc4;
-  cursor: not-allowed;
-}
+.canvas-host .note-selection span { pointer-events: auto; cursor: text; }
+.canvas-host .note-selection ::selection { background: #8063ff55; color: transparent; }
