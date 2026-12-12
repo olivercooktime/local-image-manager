@@ -1,3 +1,4 @@
+import { nativeApi, desktop } from './native';
 import type { CanvasItem, CanvasInfo, CanvasViewport, Asset } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -16,7 +17,7 @@ function json(method: string, data: unknown, persist = method === 'PUT' || metho
   };
 }
 
-export const api = {
+const webApi = {
   platform: (action: 'open'|'reveal'|'copy'|'files',ids: string[]) =>
     request<{success:boolean}>('/api/platform',json('POST',{action,ids})),
   locations: () => request<{locations:{assetId:string; canvasId:string; id:string}[]}>('/api/assets/locations').then(r=>r.locations),
@@ -48,3 +49,5 @@ export const api = {
   thumbUrl: (assetId: string, size: 320 | 1600) => `/api/assets/${assetId}/thumb?size=${size}`,
   fileUrl: (assetId: string) => `/api/assets/${assetId}/file`,
 };
+
+export const api = desktop ? nativeApi : webApi;

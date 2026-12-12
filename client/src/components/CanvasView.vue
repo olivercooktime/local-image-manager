@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { desktop, setupDesktop } from '../native';
 import { copySelection } from '../clipboard';
 import { storeToRefs } from 'pinia';
 import { CanvasEngine } from '../canvas/engine';
@@ -44,7 +45,7 @@ function onKeyDown(e: KeyboardEvent) {
     store.duplicateSelected();
   } else if (!ctrl && key === 'f' && store.singleGroup) {
     store.group('toggle');
-  } else if (e.key === 'Delete' && store.selection.size) {
+  } else if ((e.key === 'Delete' || (e.key === 'Backspace' && !ctrl)) && store.selection.size) {
     e.preventDefault();
     store.removeSelected();
   } else if (e.shiftKey && e.code === 'Digit2' && store.selection.size) {
@@ -90,6 +91,7 @@ function onPaste(e: ClipboardEvent) {
 
 /** 拖入文件：放置到鼠标对应的画布位置 */
 function onDrop(e: DragEvent) {
+  if (desktop) return;
   const files = [...(e.dataTransfer?.files ?? [])];
   if (!files.length || !engine) return;
   store.importFiles(files, 'upload', engine.clientToWorld(e.clientX, e.clientY));
@@ -113,6 +115,15 @@ onMounted(() => {
     contextMenu: (id, x, y) => menu.value?.open(id, x, y),
   });
   engineRef.value = engine;
+  if (desktop) {
+    const start = () => setupDesktop((paths,x,y) => {
+      if (!store.editor && !store.listOpen && !store.previewAssetId) {
+        store.importFiles(paths, 'upload', engine?.clientToWorld(x,y));
+      }
+    });
+    if (store.ready) void start();
+    else watch(ready, start, {once:true});
+  }
 
   observer = new ResizeObserver(() => {
     const w = host.value!.clientWidth;

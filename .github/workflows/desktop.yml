@@ -1,0 +1,101 @@
+name: Desktop builds and releases
+on:
+  push:
+    branches: [main, codex/tauri-workspace]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            platform: Windows-x64
+            bundle: nsis
+          - os: macos-15
+            platform: macOS-arm64
+            bundle: app
+          - os: macos-15-intel
+            platform: macOS-x64
+            bundle: app
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: client
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri
+          cache-on-failure: true
+      - run: npm ci --no-audit --no-fund
+        env:
+          npm_config_registry: https://registry.npmjs.org
+          npm_config_replace_registry_host: always
+      - run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out
+          Compress-Archive src-tauri/target/release/workspace.exe out/Workspace-Windows-x64.zip
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/Workspace-Windows-x64-setup.exe
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir out
+          app=src-tauri/target/release/bundle/macos/Workspace.app
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep "$app"
+          hdiutil create -volname Workspace -srcfolder "$app" -format UDZO out/Workspace-${{ matrix.platform }}.dmg
+      - name: Launch packaged app with empty library
+        run: node native-smoke.cjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Workspace-${{ matrix.platform }}
+          path: client/out/*
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: native
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: Workspace-*
+          merge-multiple: true
+      - name: Publish tested binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum Workspace-* > SHA256SUMS
+          tag="$GITHUB_REF_NAME"
+          flags=()
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            tag="preview-${GITHUB_SHA:0:12}"
+            flags+=(--prerelease)
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Workspace $tag" \
+              --notes "Built from $GITHUB_SHA. macOS builds are ad-hoc signed and not notarized." \
+              "${flags[@]}" Workspace-* SHA256SUMS
+          fi

@@ -1,3 +1,4 @@
+import { nativeApi } from '../native';
 import { noteCard, noteHeight, noteWidth } from '../markdown';
 import { ElMessage } from 'element-plus';
 import { defineStore } from 'pinia';
@@ -403,7 +404,7 @@ export const useWorkspace = defineStore('workspace', () => {
     focusRequest.value = { ids, nonce: Date.now() };
   }
 
-  async function importFiles(files: File[], source: 'upload' | 'clipboard', origin?: { x: number; y: number }) {
+  async function importFiles(files: File[] | string[], source: 'upload' | 'clipboard', origin?: { x: number; y: number }) {
     const targetCanvas = activeCanvasId.value;
     if (!files.length) return;
     busy.value = `正在导入 ${files.length} 个文件…`;
@@ -411,7 +412,11 @@ export const useWorkspace = defineStore('workspace', () => {
       const created: Asset[] = [];
       // 分批上传，避免单个请求过大
       for (let i = 0; i < files.length; i += 20) {
-        created.push(...(await api.upload(files.slice(i, i + 20), source)));
+        const batch = files.slice(i, i + 20);
+        const incoming = typeof batch[0] === 'string'
+          ? await nativeApi.importFiles(batch as string[])
+          : await api.upload(batch as File[], source);
+        created.push(...incoming);
       }
       const nextAssets = new Map(assets.value);
       created.forEach((a) => nextAssets.set(a.id, a));

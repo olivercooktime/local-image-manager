@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useWorkspace } from '../stores/workspace';
+import { desktop, saveAs } from '../native';
+import { ElMessage } from 'element-plus';
 import { fileAction } from '../clipboard';
 import { api } from '../api';
 
@@ -26,7 +28,8 @@ watch(asset,()=>failed.value=false);
       <div class="tools">
         <el-button @click="fileAction(asset.id,'open')">系统打开</el-button>
         <el-button @click="fileAction(asset.id,'reveal')">所在文件夹</el-button>
-        <a :href="api.fileUrl(asset.id)" :download="asset.fileName">另存为</a>
+        <el-button v-if="desktop" @click="saveAs(asset.fileName,{id:asset.id}).catch(e=>ElMessage.error(String(e)))">另存为</el-button>
+        <a v-else :href="api.fileUrl(asset.id)" :download="asset.fileName">另存为</a>
       </div>
     </div>
   </el-dialog>

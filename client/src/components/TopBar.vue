@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ChevronDown, List, Type, Search, Settings2, Upload, X } from 'lucide-vue-next';
 import { useWorkspace } from '../stores/workspace';
+import { desktop, pickFiles, saveAs, switchLibrary } from '../native';
 import { api } from '../api';
 
 const store = useWorkspace();
@@ -32,7 +33,14 @@ function shortcut(e: KeyboardEvent) {
 }
 onMounted(() => window.addEventListener('keydown', shortcut));
 onBeforeUnmount(() => window.removeEventListener('keydown', shortcut));
-defineExpose({ showHelp: () => helpDialog.value = true, upload: () => fileInput.value?.click() });
+async function upload() {
+  if (!desktop) return fileInput.value?.click();
+  try {
+    const paths = await pickFiles();
+    if (paths?.length) await store.importFiles(paths, 'upload');
+  } catch (err) { ElMessage.error(String(err)); }
+}
+defineExpose({ showHelp: () => helpDialog.value = true, upload });
 
 const showResults = computed(() => searchFocused.value && store.searching);
 
@@ -80,6 +88,7 @@ async function deleteCanvas() {
 
 async function exportLayout() {
   const layout = await store.exportLayout();
+  if (desktop) return saveAs((store.activeCanvas?.name || 'canvas') + '.layout.json',{layout}).catch(e=>ElMessage.error(String(e)));
   const blob = new Blob([JSON.stringify(layout, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -102,7 +111,8 @@ async function onLayoutPicked(e: Event) {
 }
 
 function onSettings(cmd: string) {
-  if (cmd === 'export') exportLayout();
+  if (cmd === 'library') switchLibrary().catch(e=>ElMessage.error(String(e)));
+  else if (cmd === 'export') exportLayout();
   else if (cmd === 'import') layoutInput.value?.click();
   else if (cmd === 'help') helpDialog.value = true;
 }
@@ -114,6 +124,7 @@ function onCanvasCommand(cmd: string) {
   else store.loadCanvas(cmd);
 }
 
+const shortcutLabel = (key: string) => /Mac/i.test(navigator.platform) ? key.replaceAll('Ctrl','⌘').replaceAll('Alt','Option') : key;
 const shortcuts = [
   ['T / 双击文本', '新增 / 编辑文本'],
   ['Ctrl + Enter', '保存文本'],
@@ -202,11 +213,12 @@ const shortcuts = [
       <button class="icon-btn mobile-search" :class="{ filtered: store.query }" title="搜索资源" @click="openSearch"><Search :size="19" /></button>
       <button class="icon-btn folder" title="资源列表" @click="store.listOpen = true"><List :size="18" /><span>资源列表</span></button>
       <button class="icon-btn folder" title="添加文本 (T)" @click="store.editor = {}"><Type :size="18" /><span>文本</span></button>
-    <button class="icon-btn primary" title="导入文件" @click="fileInput?.click()"><Upload :size="17" /><span>导入文件</span></button>
+    <button class="icon-btn primary" title="导入文件" @click="upload"><Upload :size="17" /><span>导入文件</span></button>
     <el-dropdown trigger="click" @command="onSettings">
       <button class="icon-btn" title="设置"><Settings2 :size="19" /></button>
       <template #dropdown>
         <el-dropdown-menu>
+          <el-dropdown-item v-if="desktop" command="library">切换已有素材库</el-dropdown-item>
           <el-dropdown-item command="export">导出画布布局</el-dropdown-item>
           <el-dropdown-item command="import">导入画布布局</el-dropdown-item>
           <el-dropdown-item command="help" divided>快捷键说明</el-dropdown-item>
@@ -224,7 +236,7 @@ const shortcuts = [
   <el-dialog v-model="helpDialog" title="快捷键说明" width="520px" append-to-body>
     <div style="max-height: 65vh; overflow: auto">
       <div v-for="[k, v] in shortcuts" :key="k" class="shortcut">
-          <kbd>{{ k }}</kbd><span>{{ v }}</span>
+          <kbd>{{ shortcutLabel(k) }}</kbd><span>{{ v }}</span>
       </div>
     </div>
   </el-dialog>

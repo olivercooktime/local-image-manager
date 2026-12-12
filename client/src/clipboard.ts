@@ -1,3 +1,4 @@
+import { desktop, nativeApi, writeText } from './native';
 import { useWorkspace } from './stores/workspace';
 import { ElMessage } from 'element-plus';
 import { api } from './api';
@@ -38,7 +39,9 @@ export async function copyItem(item?: CanvasItem, fragment = '') {
   try {
     const text = fragment || item.markdown;
     if (text !== undefined) {
-      await navigator.clipboard.writeText(text);
+      await writeText(text);
+    } else if (desktop && useWorkspace().assets.get(item.assetId)?.mimeType !== 'image/svg+xml') {
+      await nativeApi.platform('pixels',[item.assetId]);
     } else {
       if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error('浏览器不支持复制图片');
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': originalPng(item.assetId) })]);
@@ -69,7 +72,7 @@ export async function copySelection(items: CanvasItem[], action: 'copy'|'files'|
   try {
     if (action === 'path' || action === 'name') {
       const value = ids.map(id=>store.assets.get(id)![action==='path'?'filePath':'fileName']).join('\n');
-      await navigator.clipboard.writeText(value);
+      await writeText(value);
       ElMessage.success(action==='path' ? '已复制路径' : '已复制文件名');
     } else {
       const result = await api.platform(action,ids);
