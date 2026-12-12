@@ -10,7 +10,9 @@
     "client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "start": "node server/index.js",
-    "desktop:build": "npm run build && powershell.exe -NoProfile -File desktop/package.ps1"
+    "desktop:dev": "npm --prefix client run tauri -- dev",
+    "desktop:build": "npm --prefix client run tauri -- build -- --locked",
+    "desktop:legacy": "npm run build && powershell.exe -NoProfile -File desktop/package.ps1"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",

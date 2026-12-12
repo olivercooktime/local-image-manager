@@ -61,6 +61,10 @@ fn root(app: &AppHandle) -> Result<PathBuf> {
     Ok(app.path().app_data_dir()?)
 }
 
+fn smoke_test() -> bool {
+    std::env::var("LIM_SMOKE").as_deref() == Ok("1") && std::env::var_os("LIM_HOME").is_some()
+}
+
 fn dispatch(app: &AppHandle, home: &Library, op: &str, p: V) -> Result<V> {
     let mut c = db::connect(home)?;
     let value = match op {
@@ -141,7 +145,8 @@ fn dispatch(app: &AppHandle, home: &Library, op: &str, p: V) -> Result<V> {
                 std::env::var_os("LIM_HOME").is_none(),
                 "请先取消 LIM_HOME 环境变量"
             );
-            let new = fs::canonicalize(db::string(&p, "path")?)?;
+            let new = PathBuf::from(db::string(&p, "path")?);
+            ensure!(new.is_absolute(), "请选择绝对路径");
             ensure!(
                 new.join("data/library.db").is_file(),
                 "请选择包含 data/library.db 的素材库根目录"
@@ -153,10 +158,15 @@ fn dispatch(app: &AppHandle, home: &Library, op: &str, p: V) -> Result<V> {
             app.restart()
         }
         "ready" => {
-            if std::env::var_os("LIM_SMOKE").is_some() {
-                fs::write(home.root.join("smoke.ok"), "ready")?;
-                app.exit(0);
+            if smoke_test() {
+                json!(home.root.join("测试 图片.png"))
+            } else {
+                V::Null
             }
+        }
+        "smokeDone" if smoke_test() => {
+            fs::write(home.root.join("smoke.ok"), "ready")?;
+            app.exit(0);
             V::Null
         }
         _ => db::run(&mut c, op, p)?,

@@ -103,5 +103,15 @@ export async function setupDesktop(onDrop:(paths:string[],x:number,y:number)=>vo
     const {x,y}=payload.position.toLogical(window.devicePixelRatio);
     onDrop(payload.paths,x,y);
   });
-  await call('ready');
+  const sample = await call<string | null>('ready');
+  if (sample) {
+    const [asset] = await nativeApi.importFiles([sample]);
+    for (const url of [nativeApi.fileUrl(asset.id), nativeApi.thumbUrl(asset.id, 320)]) {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      if (!img.naturalWidth) throw new Error('预览加载失败');
+    }
+    await call('smokeDone');
+  }
 }
