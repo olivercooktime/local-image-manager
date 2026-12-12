@@ -31,7 +31,7 @@ else {
     server.once('message',async ({port})=>{
       const url = 'http://127.0.0.1:'+port;
       win = new BrowserWindow({
-        title:'素材工作台', width:1360, height:880,minWidth:360,minHeight:440,show:false,
+        title:'LocalCanvas · 素材画布', width:1360, height:880,minWidth:360,minHeight:440,show:false,
         backgroundColor:'#f6f7fa',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}
       });
       win.webContents.setWindowOpenHandler(({url})=>{

@@ -231,5 +231,5 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![workspace])
         .run(tauri::generate_context!())
-        .expect("无法启动素材工作台");
+        .expect("无法启动 LocalCanvas");
 }

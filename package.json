@@ -1,5 +1,5 @@
 {
-  "name": "local-image-manager",
+  "name": "local-canvas",
   "version": "1.0.0",
   "description": "Local multimedia canvas with native Windows clipboard support",
   "main": "server/index.js",

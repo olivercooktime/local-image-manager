@@ -83,7 +83,7 @@ export async function switchLibrary() {
   const current = await call<string>('libraryRoot');
   const path = await open({directory:true,title:'选择包含 data/library.db 的素材库根目录',defaultPath:current});
   if (!path || path === current) return;
-  if (await confirm('切换并重新启动工作台？\n当前库：'+current+'\n目标库：'+path) && await flush()) {
+  if (await confirm('切换并重新启动 LocalCanvas？\n当前库：'+current+'\n目标库：'+path) && await flush()) {
     await call('switchLibrary',{path});
   }
 }

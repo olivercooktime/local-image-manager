@@ -156,7 +156,7 @@ const shortcuts = [
 <template>
   <header class="topbar" :class="{ searching: searchOpen }">
     <div class="identity" :title="store.activeCanvas?.name">
-      <svg class="mark" width="36" height="36" viewBox="0 0 36 36" aria-label="资源工作台" role="img">
+      <svg class="mark" width="36" height="36" viewBox="0 0 36 36" aria-label="LocalCanvas" role="img">
         <rect width="36" height="36" rx="11" fill="#6251dc"/>
         <rect x="7" y="10" width="17" height="16" rx="3" transform="rotate(-13 15 18)" fill="#c5bcff"/>
         <rect x="11" y="9" width="18" height="17" rx="3.5" fill="white" stroke="#6251dc" stroke-width="1.5"/>
@@ -165,7 +165,7 @@ const shortcuts = [
       </svg>
     <el-dropdown trigger="click" @command="onCanvasCommand">
       <button class="icon-btn title-btn">
-        <span>{{ store.activeCanvas?.name ?? '资源工作台' }}</span>
+        <span>{{ store.activeCanvas?.name ?? 'LocalCanvas' }}</span>
         <ChevronDown :size="14" />
       </button>
       <template #dropdown>

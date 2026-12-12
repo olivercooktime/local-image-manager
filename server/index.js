@@ -453,7 +453,7 @@ app.use((err, _req, res, _next) => {
 const server = app.listen(Number(PORT), '127.0.0.1', () => {
   const port = server.address().port;
   process.send?.({port});
-  console.log(`Local Image Manager server running at http://localhost:${port}`);
+  console.log(`LocalCanvas server running at http://localhost:${port}`);
 });
 // 大型视频以流式上传，不受默认五分钟请求时限影响。
 server.requestTimeout = 0;

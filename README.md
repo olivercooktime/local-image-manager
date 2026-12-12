@@ -1,13 +1,13 @@
-# 素材工作台
+# LocalCanvas · 素材画布
 
 Vue 3、Konva 和 Markdown 负责画布，Tauri 2 与 Rust 负责 SQLite、文件、缩略图和系统剪贴板。安装桌面版无需 Node.js，也不会启动本地 HTTP 服务。
 
 ## 下载与启动
 
-从 [Releases](https://github.com/olivercooktime/local-image-manager/releases) 下载。日常提交对应标有 Pre-release 的预览版。
+从 [Releases](https://github.com/olivercooktime/local-canvas/releases) 下载。日常提交对应标有 Pre-release 的预览版。
 
-- Windows x64 可运行安装程序，或解压 ZIP 后双击 workspace.exe。需要系统 WebView2 运行时。
-- macOS 根据处理器选 arm64（Apple 芯片）或 x64（Intel），打开 DMG 并把 Workspace 拖入应用程序。当前采用本地签名，未经 Apple 公证。Windows 版本也没有商业签名，首次打开可能出现系统提示。
+- Windows x64 可运行安装程序，或解压 ZIP 后双击 LocalCanvas.exe。需要系统 WebView2 运行时。
+- macOS 根据处理器选 arm64（Apple 芯片）或 x64（Intel），打开 DMG 并把 LocalCanvas 拖入应用程序。当前采用本地签名，未经 Apple 公证。Windows 版本也没有商业签名，首次打开可能出现系统提示。
 - FFmpeg 和 FFprobe 为可选依赖。缺少时仍可导入音视频，部分封面和时长不可用。预览格式取决于系统 WebView 支持的编解码器。
 
 ## 打开旧库
@@ -36,7 +36,7 @@ cargo test --locked --manifest-path client/src-tauri/Cargo.toml
 
 - 推送 main 后自动构建 Windows x64、macOS arm64 和 macOS x64。三端都通过 Rust 测试及临时库启动检查后，发布按提交区分的预览版。
 - 发布正式版前同步 client/src-tauri 中 Cargo.toml、Cargo.lock 和 tauri.conf.json 的版本号，推送对应 v 开头的版本标签。工作流会为标签创建正式 Release。
-- Actions → Desktop builds and releases → Run workflow 只生成保留 14 天的构建产物。Release 附带 SHA256SUMS，可用来检查下载文件的完整性。
+- Actions → LocalCanvas builds and releases → Run workflow 只生成保留 14 天的构建产物。Release 附带 SHA256SUMS，可用来检查下载文件的完整性。
 
 ## 资源库
 
