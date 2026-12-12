@@ -10,3 +10,10 @@ uploads/
 /server/native/*.exe
 /release/
 /library/
+
+/client/src-tauri/target/
+/client/src-tauri/gen/
+/client/src-tauri/icons/android/
+/client/src-tauri/icons/ios/
+/client/src-tauri/icons/Square*
+/client/src-tauri/icons/StoreLogo.png

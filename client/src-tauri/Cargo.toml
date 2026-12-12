@@ -1,0 +1,33 @@
+[package]
+name = "workspace"
+version = "2.0.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = "1"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","webp","bmp","tiff"] }
+mime_guess = "2"
+tempfile = "3"
+base64 = "0.22"
+arboard = {version="3",default-features=false,features=["image-data"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_DataExchange","Win32_System_Memory","Win32_Foundation","Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString","NSURL","NSArray","NSData"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
+codegen-units = 8
